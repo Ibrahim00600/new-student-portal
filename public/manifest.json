@@ -1,0 +1,63 @@
+{
+  "name": "Cosmopolitan Student Portal",
+  "short_name": "Student Portal",
+  "description": "Access your academic records, register modules, view timetables, and more",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/logo192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "short_name": "Dashboard",
+      "description": "View your dashboard",
+      "url": "/dashboard",
+      "icons": [{ "src": "/logo.png", "sizes": "64x64" }]
+    },
+    {
+      "name": "Timetable",
+      "short_name": "Timetable",
+      "description": "View your class timetable",
+      "url": "/dashboard/timetable",
+      "icons": [{ "src": "/logo.png", "sizes": "64x64" }]
+    },
+    {
+      "name": "Results",
+      "short_name": "Results",
+      "description": "View your academic results",
+      "url": "/dashboard/results",
+      "icons": [{ "src": "/logo.png", "sizes": "64x64" }]
+    },
+    {
+      "name": "Payment",
+      "short_name": "Payment",
+      "description": "Manage your payments",
+      "url": "/dashboard/payment",
+      "icons": [{ "src": "/logo.png", "sizes": "64x64" }]
+    }
+  ],
+  "categories": ["education", "productivity"],
+  "lang": "en-US",
+  "dir": "ltr"
+}

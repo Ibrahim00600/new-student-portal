@@ -1,0 +1,491 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Reason for manual production deployment'
+        required: true
+
+jobs:
+  pre-deploy-approval:
+    name: Manual Approval Required
+    runs-on: ubuntu-latest
+    environment: production-approval
+
+    steps:
+      - name: Manual approval checkpoint
+        run: |
+          echo "Manual approval received for production deployment"
+          echo "Deploying commit: ${{ github.sha }}"
+          echo "Branch: ${{ github.ref_name }}"
+
+  pre-deploy-checks:
+    name: Pre-Deployment Checks
+    runs-on: ubuntu-latest
+    needs: [pre-deploy-approval]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run pre-deployment script
+        run: node scripts/pre-deploy.js
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Check environment variables
+        run: node scripts/check-env.js
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.PRODUCTION_JWT_SECRET }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Run all tests
+        run: |
+          npm run test:run
+          npm run test:e2e
+
+      - name: Run security audit
+        run: npm audit --audit-level=high
+
+      - name: Build application
+        run: npm run build
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.PRODUCTION_JWT_SECRET }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.PRODUCTION_API_URL }}
+          NODE_ENV: production
+
+  database-backup:
+    name: Backup Production Database
+    runs-on: ubuntu-latest
+    needs: [pre-deploy-checks]
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create database backup
+        run: |
+          echo "Creating production database backup..."
+          echo "Timestamp: $(date +%Y%m%d_%H%M%S)"
+          echo "This would execute: mysqldump or cloud backup command"
+          echo "Backup should be stored in secure location"
+        # Actual backup command would go here
+        # Example for MySQL:
+        # mysqldump -h ${{ secrets.PROD_DB_HOST }} \
+        #   -u ${{ secrets.PROD_DB_USER }} \
+        #   -p${{ secrets.PROD_DB_PASSWORD }} \
+        #   ${{ secrets.PROD_DB_NAME }} > backup_$(date +%Y%m%d_%H%M%S).sql
+
+      - name: Upload backup to S3 (or cloud storage)
+        run: |
+          echo "Backup would be uploaded to cloud storage here"
+          echo "Example: aws s3 cp backup.sql s3://backups/production/"
+        # AWS S3 example:
+        # aws s3 cp backup_*.sql s3://your-bucket/backups/
+
+  database-migration:
+    name: Run Database Migrations
+    runs-on: ubuntu-latest
+    needs: [database-backup]
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Check migration status
+        run: npx prisma migrate status
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Run Prisma migrations
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Verify migration success
+        run: npx prisma migrate status
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+  deploy-vercel:
+    name: Deploy to Vercel (Production)
+    runs-on: ubuntu-latest
+    needs: [database-migration]
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel Environment Information
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build Project Artifacts
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.PRODUCTION_JWT_SECRET }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Deploy to Vercel Production
+        id: deploy
+        run: |
+          url=$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})
+          echo "DEPLOYMENT_URL=$url" >> $GITHUB_OUTPUT
+          echo "Deployed to production: $url"
+
+      - name: Save deployment URL
+        run: echo "${{ steps.deploy.outputs.DEPLOYMENT_URL }}" > deployment-url.txt
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-info
+          path: deployment-url.txt
+
+  # Alternative deployment for self-hosted servers
+  deploy-self-hosted:
+    name: Deploy to Self-Hosted Server (Alternative)
+    runs-on: ubuntu-latest
+    needs: [database-migration]
+    if: false # Set to true if using self-hosted deployment
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        run: npm run build
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.PRODUCTION_JWT_SECRET }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.PRODUCTION_API_URL }}
+          NODE_ENV: production
+
+      - name: Create deployment package
+        run: |
+          tar -czf deployment.tar.gz \
+            .next \
+            public \
+            package.json \
+            package-lock.json \
+            prisma \
+            next.config.ts
+
+      - name: Deploy to production server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          source: "deployment.tar.gz"
+          target: "/var/www/cosmopolitan-portal"
+
+      - name: Extract and restart application
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          script: |
+            cd /var/www/cosmopolitan-portal
+            tar -xzf deployment.tar.gz
+            rm deployment.tar.gz
+            npm ci --production
+            pm2 restart cosmopolitan-portal --update-env
+
+  # Docker deployment alternative
+  deploy-docker:
+    name: Deploy Docker Container (Alternative)
+    runs-on: ubuntu-latest
+    needs: [database-migration]
+    if: false # Set to true if using Docker deployment
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.DOCKER_REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "VERSION=latest" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:latest
+            ${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:${{ steps.version.outputs.VERSION }}
+            ${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:prod-${{ github.sha }}
+          cache-from: type=registry,ref=${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:buildcache
+          cache-to: type=registry,ref=${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:buildcache,mode=max
+
+      - name: Deploy to production server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          script: |
+            docker pull ${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:latest
+            docker stop cosmopolitan-portal-prod || true
+            docker rm cosmopolitan-portal-prod || true
+            docker run -d \
+              --name cosmopolitan-portal-prod \
+              --restart unless-stopped \
+              -p 3000:3000 \
+              -e DATABASE_URL="${{ secrets.PRODUCTION_DATABASE_URL }}" \
+              -e JWT_SECRET="${{ secrets.PRODUCTION_JWT_SECRET }}" \
+              -e NEXT_PUBLIC_API_URL="${{ secrets.PRODUCTION_API_URL }}" \
+              -e NODE_ENV=production \
+              ${{ secrets.DOCKER_REGISTRY }}/cosmopolitan-portal:latest
+
+  post-deploy-checks:
+    name: Post-Deployment Verification
+    runs-on: ubuntu-latest
+    needs: [deploy-vercel]
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for deployment to be ready
+        run: npx wait-on ${{ secrets.PRODUCTION_API_URL }}/api/health --timeout 180000
+
+      - name: Run health check
+        run: node scripts/health-check.js
+        env:
+          API_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Run smoke tests
+        run: npm run test:e2e -- --grep @smoke
+        env:
+          BASE_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Check response times
+        run: |
+          echo "Checking API response times..."
+          curl -w "@curl-format.txt" -o /dev/null -s "${{ secrets.PRODUCTION_API_URL }}/api/health"
+        continue-on-error: true
+
+      - name: Verify SSL certificate
+        run: |
+          echo | openssl s_client -servername ${{ secrets.PRODUCTION_DOMAIN }} \
+            -connect ${{ secrets.PRODUCTION_DOMAIN }}:443 2>/dev/null | \
+            openssl x509 -noout -dates
+        continue-on-error: true
+
+  create-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [post-deploy-checks]
+    if: startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          echo "Generating changelog..."
+          git log --pretty=format:"- %s (%h)" $(git describe --tags --abbrev=0 HEAD^)..HEAD > CHANGELOG.txt
+          cat CHANGELOG.txt
+
+      - name: Create GitHub Release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          release_name: Release ${{ github.ref_name }}
+          body_path: CHANGELOG.txt
+          draft: false
+          prerelease: false
+
+  notify:
+    name: Send Notifications
+    runs-on: ubuntu-latest
+    needs: [post-deploy-checks]
+    if: always()
+
+    steps:
+      - name: Get deployment status
+        id: status
+        run: |
+          if [ "${{ needs.post-deploy-checks.result }}" == "success" ]; then
+            echo "STATUS=✅ Success" >> $GITHUB_OUTPUT
+            echo "COLOR=#36a64f" >> $GITHUB_OUTPUT
+          else
+            echo "STATUS=❌ Failed" >> $GITHUB_OUTPUT
+            echo "COLOR=#ff0000" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Send Slack notification
+        if: false # Enable if using Slack
+        uses: slackapi/slack-github-action@v1.25.0
+        with:
+          payload: |
+            {
+              "text": "Production Deployment: ${{ steps.status.outputs.STATUS }}",
+              "attachments": [
+                {
+                  "color": "${{ steps.status.outputs.COLOR }}",
+                  "fields": [
+                    {
+                      "title": "Status",
+                      "value": "${{ steps.status.outputs.STATUS }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Branch",
+                      "value": "${{ github.ref_name }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Commit",
+                      "value": "${{ github.sha }}",
+                      "short": true
+                    },
+                    {
+                      "title": "URL",
+                      "value": "${{ secrets.PRODUCTION_API_URL }}",
+                      "short": true
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Send email notification
+        if: false # Enable if using email notifications
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "Production Deployment: ${{ steps.status.outputs.STATUS }}"
+          body: |
+            Production deployment completed with status: ${{ steps.status.outputs.STATUS }}
+
+            Branch: ${{ github.ref_name }}
+            Commit: ${{ github.sha }}
+            URL: ${{ secrets.PRODUCTION_API_URL }}
+
+            View deployment: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          to: ${{ secrets.DEPLOYMENT_NOTIFICATION_EMAIL }}
+          from: Cosmopolitan Portal CI/CD
+
+      - name: Create deployment record
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.createDeployment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              environment: 'production',
+              auto_merge: false,
+              required_contexts: []
+            })
+
+  rollback-on-failure:
+    name: Rollback on Failure
+    runs-on: ubuntu-latest
+    needs: [post-deploy-checks]
+    if: failure()
+    environment: production
+
+    steps:
+      - name: Alert team about deployment failure
+        run: |
+          echo "⚠️ Production deployment failed!"
+          echo "Manual intervention may be required"
+          echo "Check logs and consider rollback if necessary"
+
+      - name: Instructions for manual rollback
+        run: |
+          echo "To rollback to previous version:"
+          echo "1. Identify last successful deployment"
+          echo "2. Run: vercel rollback [deployment-url]"
+          echo "3. Or: Redeploy previous git tag/commit"
+          echo "4. Restore database backup if needed"

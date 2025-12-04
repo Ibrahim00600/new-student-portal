@@ -1,0 +1,47 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Student login credentials table
+model student_login {
+  id           Int      @id @default(autoincrement())
+  StudentID    String   @unique
+  Username     String?  @unique
+  EmailAddress String?  @unique
+  Password     String
+  Status       Int      @default(1)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+}
+
+// Student information table 
+model sm_student_information {
+  id              Int      @id @default(autoincrement())
+  StudentID       String   @unique
+  FirstName       String?
+  MiddleName      String?
+  Surname         String?
+  EmailAddress    String?
+  PhoneNumber     String?
+  CourseCode      String?
+  StudentLevel    String?
+  StudentSemester String?
+  Status          String   @default("active")
+  IsActive        Int      @default(1)
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+}
+
+model student_sessions {
+  id            String   @id @default(cuid())
+  student_id    String
+  session_token String   @unique
+  expires_at    DateTime
+  created_at    DateTime @default(now())
+}
